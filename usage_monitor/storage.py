@@ -59,12 +59,14 @@ def load_settings(data_dir=DATA_DIR):
              all(isinstance(v, int) and not isinstance(v, bool) and abs(v) < 100000 for v in dock[1:]))
     alerts = raw.get("alerts", True)
     glass = raw.get("glass", True)
+    animations = raw.get("animations", True)
     render_mode = raw.get("render_mode", "auto")
     if not isinstance(render_mode, str) or render_mode not in {"auto", "colorkey"}:
         render_mode = "auto"
     return {"providers": selected, "dock": dock if valid else None,
             "alerts": alerts if isinstance(alerts, bool) else True,
             "glass": glass if isinstance(glass, bool) else True,
+            "animations": animations if isinstance(animations, bool) else True,
             "render_mode": render_mode}
 
 
@@ -78,11 +80,15 @@ def save_settings(settings, data_dir=DATA_DIR):
     glass = settings.get("glass", True)
     if not isinstance(glass, bool):
         raise UsageError("La preferencia de cristal no es válida.")
+    animations = settings.get("animations", True)
+    if not isinstance(animations, bool):
+        raise UsageError("La preferencia de animaciones no es válida.")
     render_mode = settings.get("render_mode", "auto")
     if not isinstance(render_mode, str) or render_mode not in {"auto", "colorkey"}:
         raise UsageError("El modo de renderizado no es válido.")
     write_json(data_dir / "settings.json", {
         "providers": providers, "dock": settings.get("dock"), "alerts": alerts, "glass": glass,
+        "animations": animations,
         "render_mode": render_mode,
     })
 

@@ -37,7 +37,8 @@ class UiSmokeTests(unittest.TestCase):
             app.cancel(app.glass_timer)
             app.glass_timer = None
 
-    def make_app(self, folder, providers, idle_getter=None, notifier=None, fullscreen_getter=None):
+    def make_app(self, folder, providers, idle_getter=None, notifier=None, fullscreen_getter=None,
+                 reset_player=None):
         Path(folder, "settings.json").write_text('{"render_mode":"colorkey"}', encoding="utf-8")
         root = tk.Tk()
         kwargs = {"idle_getter": idle_getter} if idle_getter else {}
@@ -45,7 +46,16 @@ class UiSmokeTests(unittest.TestCase):
             kwargs["notifier"] = notifier
         if fullscreen_getter is not None:
             kwargs["fullscreen_getter"] = fullscreen_getter
+        if reset_player is not None:
+            kwargs["reset_player"] = reset_player
         return root, App(root, data_dir=Path(folder), network=False, providers=providers, **kwargs)
+
+    def reset_snapshot(self, observed_at, session_used=70, session_reset=5000,
+                       weekly_used=55, weekly_reset=50000):
+        return UsageSnapshot((
+            WindowUsage("5 horas", session_used, session_reset),
+            WindowUsage("7 días", weekly_used, weekly_reset),
+        ), observed_at, "test")
 
     def test_provider_selection_view_size_persistence_and_docking(self):
         for selected in (["claude"], ["codex"], ["claude", "codex"]):
@@ -198,6 +208,92 @@ class UiSmokeTests(unittest.TestCase):
                     self.assertFalse(app.away)
                     self.assertEqual(refreshed, ["claude", "codex"])
                     self.assertEqual([call.args[0] for call in after.call_args_list], [30000, 30000])
+            finally:
+                app.close()
+
+    def test_reset_queue_waits_for_playback_conditions_and_preserves_order(self):
+        state = {"app": None, "played": []}
+
+        def player(provider, reset_type, snapshot):
+            state["played"].append((provider, reset_type, snapshot))
+            state["app"].animation = object()
+
+        with tempfile.TemporaryDirectory() as folder:
+            root, app = self.make_app(folder, ["claude", "codex"], reset_player=player)
+            state["app"] = app
+            first = self.reset_snapshot(1000)
+            second = self.reset_snapshot(2000)
+            app.pending_resets.extend((
+                ("claude", "session", first),
+                ("codex", "weekly", second),
+            ))
+            try:
+                for name, value in (("animations_enabled", False), ("fullscreen_hidden", True),
+                                    ("open", True), ("drag", {"active": True}),
+                                    ("animation", object()), ("away", True)):
+                    with self.subTest(condition=name):
+                        previous = getattr(app, name)
+                        setattr(app, name, value)
+                        self.assertFalse(app._drain_pending_resets())
+                        self.assertEqual(state["played"], [])
+                        self.assertEqual(len(app.pending_resets), 2)
+                        setattr(app, name, previous)
+
+                self.assertTrue(app._drain_pending_resets())
+                self.assertEqual([(item[0], item[1]) for item in state["played"]],
+                                 [("claude", "session")])
+                self.assertEqual(len(app.pending_resets), 1)
+                self.assertFalse(app._drain_pending_resets())
+                app.animation = None
+                self.assertTrue(app._drain_pending_resets())
+                self.assertEqual([(item[0], item[1]) for item in state["played"]],
+                                 [("claude", "session"), ("codex", "weekly")])
+                self.assertEqual(app.pending_resets, [])
+            finally:
+                app.animation = None
+                app.close()
+
+    def test_startup_cache_reset_is_queued_once_across_probe_and_status_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            previous = self.reset_snapshot(1000, session_used=80, session_reset=5000)
+            current = self.reset_snapshot(1200, session_used=0, session_reset=8600)
+            save_snapshot("claude", previous, directory)
+            root, app = self.make_app(folder, ["claude"])
+            try:
+                self.assertEqual(app.snapshots["claude"], previous)
+                app.events.put(("claude", current, "", "probe", app.generations["claude"]))
+                app.poll()
+                self.assertEqual(len(app.pending_resets), 1)
+                self.assertEqual(app.pending_resets[0][:2], ("claude", "session"))
+                self.assertIn(("claude", "session", 8600), app.celebrated_resets)
+
+                app._queue_snapshot_resets("claude", previous, current)
+                from_status_line = self.reset_snapshot(1300, session_used=0, session_reset=8600)
+                save_snapshot("claude", from_status_line, directory)
+                app.watch_claude()
+                self.assertEqual(len(app.pending_resets), 1)
+            finally:
+                app.close()
+
+    def test_claude_query_is_scheduled_at_session_reset_when_it_is_earlier(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, app = self.make_app(folder, ["claude"])
+            snapshot = self.reset_snapshot(1000, session_reset=1060)
+            try:
+                app.claude_schedule.level = 2
+                with patch("usage_monitor.ui.time.time", return_value=1000), \
+                        patch.object(app.claude_schedule, "observe", return_value=False), \
+                        patch.object(app, "later", return_value=123) as later:
+                    app.observe_claude(snapshot, scheduled=False)
+                    later.assert_called_once_with(90000, app.refresh_claude)
+                app.claude_timer = None
+
+                snapshot = UsageSnapshot((WindowUsage("7 días", 50, 50000),), 1000, "test")
+                with patch.object(app.claude_schedule, "observe", return_value=False), \
+                        patch.object(app, "later") as later:
+                    app.observe_claude(snapshot, scheduled=False)
+                    later.assert_not_called()
             finally:
                 app.close()
 

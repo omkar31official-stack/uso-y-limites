@@ -26,6 +26,7 @@ from .layered import LayeredWindow
 from .models import UsageError
 from .notify import send_notification
 from .schedule import ClaudeSchedule
+from .resets import detect as detect_resets, window_for
 from .win32types import monitor_info
 from .storage import (DATA_DIR, load_settings, save_settings, load_snapshot, save_snapshot,
                      load_alerts, save_alerts)
@@ -120,7 +121,7 @@ class App:
     def __init__(self, root, data_dir=DATA_DIR, network=True, providers=None, idle_getter=idle_seconds,
                  notifier=send_notification, fullscreen_getter=foreground_is_fullscreen,
                  layered_factory=LayeredWindow, capture_fn=capture.capture_screen,
-                 capture_exclusion_fn=capture.set_capture_exclusion):
+                 capture_exclusion_fn=capture.set_capture_exclusion, reset_player=None):
         self.root = root
         self.data_dir = Path(data_dir)
         self.network = network
@@ -153,7 +154,8 @@ class App:
             self.settings = load_settings(self.data_dir)
         except UsageError:
             self.settings = {"providers": ["claude", "codex"], "dock": None,
-                             "alerts": True, "render_mode": "auto"}
+                             "alerts": True, "glass": True, "animations": True,
+                             "render_mode": "auto"}
         self.render_mode_preference = self.settings.get("render_mode", "auto")
         self.render_mode = "colorkey"
         self.layered = None
@@ -181,6 +183,10 @@ class App:
         self.glass_frame_ms = []
         self.motion_content = None
         self.alerts_enabled = self.settings.get("alerts", True)
+        self.animations_enabled = self.settings.get("animations", True)
+        self.reset_player = reset_player
+        self.pending_resets = []
+        self.celebrated_resets = set()
         self.provider_override = providers is not None
         selected = providers if self.provider_override else self.settings.get("providers", ["claude", "codex"])
         self.providers = [key for key in ("claude", "codex") if key in selected]
@@ -1052,8 +1058,41 @@ class App:
 
     def observe_claude(self, snapshot, scheduled):
         # Readings from the status line can speed polling up, never slow it down.
-        if self.claude_schedule.observe(snapshot, time.time(), scheduled) and not self.loading["claude"]:
-            self.schedule_claude(self.claude_schedule.delay)
+        changed = self.claude_schedule.observe(snapshot, time.time(), scheduled)
+        delay = self._claude_reset_delay(snapshot, self.claude_schedule.delay)
+        if not self.loading["claude"] and (changed or delay < self.claude_schedule.delay):
+            self.schedule_claude(delay)
+
+    def _claude_reset_delay(self, snapshot, delay, now=None):
+        session = window_for(snapshot, "session")
+        if session is None or session.resets_at is None:
+            return delay
+        now = time.time() if now is None else now
+        reset_delay = session.resets_at + 30 - now
+        if 0 <= reset_delay < delay:
+            return reset_delay
+        return delay
+
+    def _queue_snapshot_resets(self, provider, previous, current):
+        for reset_type in detect_resets(provider, previous, current):
+            window = window_for(current, reset_type)
+            if window is None or window.resets_at is None:
+                continue
+            key = (provider, reset_type, window.resets_at)
+            if key in self.celebrated_resets:
+                continue
+            self.celebrated_resets.add(key)
+            self.pending_resets.append((provider, reset_type, current))
+
+    def _drain_pending_resets(self):
+        if (not self.pending_resets or self.reset_player is None or not self.animations_enabled
+                or self.fullscreen_hidden or self.open or self.drag or self.animation is not None
+                or self.away):
+            return False
+        event = self.pending_resets[0]
+        self.reset_player(*event)
+        del self.pending_resets[0]
+        return True
 
     def poll(self):
         changed = False
@@ -1071,6 +1110,8 @@ class App:
             if snapshot:
                 previous = self.snapshots[provider]
                 if not previous or snapshot.observed_at >= previous.observed_at:
+                    if previous is not None and snapshot.observed_at > previous.observed_at:
+                        self._queue_snapshot_resets(provider, previous, snapshot)
                     try:
                         save_snapshot(provider, snapshot, self.data_dir)
                     except UsageError as exc:
@@ -1083,10 +1124,13 @@ class App:
                 if provider == "claude":
                     # A failing query (no session, no network) must not retry every 30 seconds.
                     delay = self.claude_schedule.delay if snapshot else max(self.claude_schedule.delay, 300)
+                    if snapshot:
+                        delay = self._claude_reset_delay(snapshot, delay)
                     self.schedule_claude(delay)
             changed = True
         if changed:
             self.redraw()
+        self._drain_pending_resets()
         self.later(POLL_MS, self.poll)
 
     def watch_claude(self):
@@ -1100,12 +1144,15 @@ class App:
             snapshot = None
         previous = self.snapshots["claude"]
         if snapshot and (previous is None or snapshot.observed_at > previous.observed_at):
+            if previous is not None:
+                self._queue_snapshot_resets("claude", previous, snapshot)
             self.observe_claude(snapshot, scheduled=False)
             self.snapshots["claude"] = snapshot
             self.errors["claude"] = ""
             # Status line readings must alert too, not only the widget's own queries.
             self.check_alerts("claude", snapshot)
             self.redraw()
+        self._drain_pending_resets()
         self.loop("watch", WATCH_MS, self.watch_claude)
 
     def toggle_provider(self, provider):
