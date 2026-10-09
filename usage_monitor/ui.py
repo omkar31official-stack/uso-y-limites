@@ -1074,6 +1074,9 @@ class App:
         return delay
 
     def _queue_snapshot_resets(self, provider, previous, current):
+        # Disabled animations must not pile up late celebrations for when they are enabled.
+        if not self.animations_enabled:
+            return
         for reset_type in detect_resets(provider, previous, current):
             window = window_for(current, reset_type)
             if window is None or window.resets_at is None:
@@ -1082,17 +1085,26 @@ class App:
             if key in self.celebrated_resets:
                 continue
             self.celebrated_resets.add(key)
-            self.pending_resets.append((provider, reset_type, current))
+            # The previous reading too: the ring swells showing its old value before bursting.
+            self.pending_resets.append((provider, reset_type, previous, current))
 
     def _drain_pending_resets(self):
         if (not self.pending_resets or self.reset_player is None or not self.animations_enabled
                 or self.fullscreen_hidden or self.open or self.drag or self.animation is not None
                 or self.away):
             return False
-        event = self.pending_resets[0]
+        # A service switched off since the reset has no ring left to celebrate on.
+        self.pending_resets = [event for event in self.pending_resets if event[0] in self.providers]
+        if not self.pending_resets:
+            return False
+        event = self.pending_resets.pop(0)
         self.reset_player(*event)
-        del self.pending_resets[0]
         return True
+
+    def set_animations_enabled(self, enabled):
+        self.animations_enabled = bool(enabled)
+        if not self.animations_enabled:
+            self.pending_resets.clear()
 
     def poll(self):
         changed = False

@@ -214,8 +214,8 @@ class UiSmokeTests(unittest.TestCase):
     def test_reset_queue_waits_for_playback_conditions_and_preserves_order(self):
         state = {"app": None, "played": []}
 
-        def player(provider, reset_type, snapshot):
-            state["played"].append((provider, reset_type, snapshot))
+        def player(provider, reset_type, previous, snapshot):
+            state["played"].append((provider, reset_type, previous, snapshot))
             state["app"].animation = object()
 
         with tempfile.TemporaryDirectory() as folder:
@@ -224,8 +224,8 @@ class UiSmokeTests(unittest.TestCase):
             first = self.reset_snapshot(1000)
             second = self.reset_snapshot(2000)
             app.pending_resets.extend((
-                ("claude", "session", first),
-                ("codex", "weekly", second),
+                ("claude", "session", first, second),
+                ("codex", "weekly", first, second),
             ))
             try:
                 for name, value in (("animations_enabled", False), ("fullscreen_hidden", True),
@@ -251,6 +251,50 @@ class UiSmokeTests(unittest.TestCase):
                 self.assertEqual(app.pending_resets, [])
             finally:
                 app.animation = None
+                app.close()
+
+
+    def test_queued_reset_keeps_previous_reading_for_the_swell(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, app = self.make_app(folder, ["claude"])
+            previous = self.reset_snapshot(1000, session_used=80, session_reset=5000)
+            current = self.reset_snapshot(1200, session_used=0, session_reset=8600)
+            try:
+                app._queue_snapshot_resets("claude", previous, current)
+                self.assertEqual(app.pending_resets, [("claude", "session", previous, current)])
+            finally:
+                app.close()
+
+    def test_disabled_animations_do_not_queue_and_disabling_clears_the_queue(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, app = self.make_app(folder, ["claude"])
+            previous = self.reset_snapshot(1000, session_used=80, session_reset=5000)
+            current = self.reset_snapshot(1200, session_used=0, session_reset=8600)
+            later = self.reset_snapshot(1400, session_used=1, session_reset=26600)
+            try:
+                app._queue_snapshot_resets("claude", previous, current)
+                self.assertEqual(len(app.pending_resets), 1)
+                app.set_animations_enabled(False)
+                self.assertEqual(app.pending_resets, [])
+                app._queue_snapshot_resets("claude", current, later)
+                self.assertEqual(app.pending_resets, [])
+            finally:
+                app.close()
+
+    def test_resets_of_services_switched_off_are_dropped(self):
+        played = []
+        with tempfile.TemporaryDirectory() as folder:
+            root, app = self.make_app(folder, ["claude", "codex"],
+                                      reset_player=lambda *event: played.append(event))
+            snapshot = self.reset_snapshot(1000)
+            app.pending_resets.extend((("codex", "session", snapshot, snapshot),
+                                       ("claude", "session", snapshot, snapshot)))
+            try:
+                app.providers = ["claude"]
+                self.assertTrue(app._drain_pending_resets())
+                self.assertEqual([event[0] for event in played], ["claude"])
+                self.assertEqual(app.pending_resets, [])
+            finally:
                 app.close()
 
     def test_startup_cache_reset_is_queued_once_across_probe_and_status_line(self):
