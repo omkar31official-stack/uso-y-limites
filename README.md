@@ -87,8 +87,33 @@ desde el 80 % y rojo desde el 95 %. Cada barra se colorea según su propio porce
 
 - Doble clic: actualiza al momento los servicios activos y reinicia el ritmo rápido de
   consultas de Claude.
-- Clic derecho: menú para elegir servicios, activar o desactivar «Avisos», «Actualizar» y
-  «Cerrar». Es la única forma de cerrarlo, porque el widget no tiene barra de título.
+- Clic derecho: menú para elegir servicios, activar o desactivar «Avisos», «Animaciones» y
+  «Cristal», «Probar animaciones», «Actualizar» y «Cerrar». Es la única forma de cerrarlo,
+  porque el widget no tiene barra de título.
+
+## Animaciones
+
+Cuando se reinicia un límite, el anillo de ese servicio lo celebra. Solo ese anillo: el
+cristal, el resto del widget y el otro anillo no se mueven.
+
+- **Reinicio de la sesión de 5 horas:** el anillo se hincha mostrando el porcentaje que
+  tenía, explota como una palomita en partículas de su color y vuelve con un rebote,
+  contando hasta el valor nuevo. Dura algo más de un segundo.
+- **Reinicio semanal:** lo mismo, con confeti de colores. Sale del anillo del servicio cuyo
+  límite semanal se ha reiniciado.
+- No hay animaciones en ningún otro caso, tampoco al cruzar el 80 % o el 95 %.
+
+Un reinicio se detecta cuando la hora de reinicio de una ventana avanza al menos una hora y
+su porcentaje baja. Cada ventana se celebra una sola vez, y solo cuando estás delante: con
+el widget visible, en compacto y sin arrastrarlo. Si ocurre mientras no estás, lo verás al
+volver; si ocurre con el PC apagado, al encenderlo. Para que llegue a tiempo, el widget
+consulta Claude 30 segundos después de la hora de reinicio que ya conoce, aunque el ritmo
+adaptativo esté en la fase de 30 minutos.
+
+En el clic derecho, la casilla **«Animaciones»** las activa o desactiva (se guarda en
+`.runtime/settings.json`), y **«Probar animaciones»** las reproduce a demanda sin cambiar
+los datos. Tampoco salen si tienes desactivados los efectos de animación de Windows
+(Configuración, Accesibilidad, Efectos visuales).
 
 ## Avisos
 
@@ -230,6 +255,8 @@ Para no gastar cuando no hace falta, la frecuencia se adapta a la actividad
    clic.
 5. Si una consulta falla (sin sesión o sin red), espera al menos 5 minutos antes de
    reintentar.
+6. Si la sesión de 5 horas se reinicia antes de la siguiente consulta, consulta 30 segundos
+   después del reinicio, para que la animación llegue a tiempo.
 
 Las lecturas de la línea de estado pueden acelerar el ritmo si traen un cambio, pero nunca
 lo frenan.
@@ -280,6 +307,8 @@ ausente, nunca como cero.
 | `usage_monitor/render.py` | Dibujo Pillow en alfa por píxel o modo de color clave, supersampleado a 3x, con la capa de contenido para Cristal. |
 | `usage_monitor/capture.py` | Captura el fondo de pantalla y activa o retira la exclusión de capturas del widget. |
 | `usage_monitor/glass.py` | Compone el desenfoque, la refracción y el velo del modo Cristal. |
+| `usage_monitor/resets.py` | Detecta los reinicios de la sesión y de la semana entre dos lecturas. |
+| `usage_monitor/effects.py` | Palomita y confeti de las animaciones de reinicio. |
 | `usage_monitor/layered.py` | Ventana Win32 por capas, alfa premultiplicado y gestión de recursos GDI. |
 | `usage_monitor/fullscreen.py` | Detección de aplicaciones a pantalla completa en el monitor del widget. |
 | `usage_monitor/win32types.py` | Tipos Win32 compartidos para consultar los monitores. |
@@ -330,7 +359,9 @@ exclusión de capturas y tipos Win32 compartidos). Las pruebas de interfaz tambi
 el refresco de Cristal, su pausa en pantalla completa y su reducción durante la inactividad,
 además del arrastre, el imán, la orientación, la ampliación, la selección de servicios sin
 consultas de los desactivados, un único bucle de consulta tras activar y desactivar, y el
-cierre limpio.
+cierre limpio. Las animaciones se prueban en dos niveles: la detección de reinicios y los
+efectos (reproducibles con una semilla), y en la ventana, la cola de reproducción, el
+escenario, la casilla, el submenú de prueba y el corte al coger el widget.
 
 ## Alternativas descartadas
 
