@@ -49,6 +49,15 @@ def font(size, weight="regular"):
 
 
 @dataclass(frozen=True)
+class RingOverride:
+    """How one ring is drawn during an animation: size, visibility and shown number."""
+    key: str
+    scale: float = 1.0
+    visible: bool = True
+    percent: float | None = None
+
+
+@dataclass(frozen=True)
 class Row:
     label: str
     percent: float
@@ -160,9 +169,9 @@ def _draw_text(draw, point, value, typeface, color, anchor="la", shadow=False):
     draw.text(point, value, font=typeface, fill=color, anchor=anchor)
 
 
-def _ring(draw, cx, cy, percent, color, text_color, shadow=False, track=TRACK):
-    s = SS
-    r, width = 17 * s, 4 * s
+def _ring(draw, cx, cy, percent, color, text_color, shadow=False, track=TRACK, scale=1.0):
+    s = SS * scale
+    r, width = 17 * s, max(1, round(4 * s))
     box = (cx - r, cy - r, cx + r, cy + r)
     draw.ellipse(box, outline=track, width=width)
     if percent:
@@ -174,19 +183,36 @@ def _ring(draw, cx, cy, percent, color, text_color, shadow=False, track=TRACK):
             px, py = cx + (r - width / 2) * math.cos(a), cy + (r - width / 2) * math.sin(a)
             draw.ellipse((px - width / 2, py - width / 2, px + width / 2, py + width / 2), fill=color)
     label = "–" if percent is None else f"{percent:.0f}"
-    _draw_text(draw, (cx, cy), label, font(12 * s, "medium"), text_color, "mm", shadow)
+    _draw_text(draw, (cx, cy), label, font(max(1, round(12 * s)), "medium"), text_color, "mm", shadow)
 
 
-def compact(providers, vertical, mode="colorkey"):
+def ring_center(index, count, vertical):
+    """Centre of a compact ring in logical pixels, relative to the widget's top-left corner."""
+    size = compact_size(count, vertical)
+    offset = (index - (count - 1) / 2) * 48
+    return size[0] / 2 + (0 if vertical else offset), size[1] / 2 + (offset if vertical else 0)
+
+
+def _ring_state(provider, ring):
+    """Percent and scale to draw, or None when an animation hides this ring."""
+    if ring is None or ring.key != provider.key:
+        return provider.percent, 1.0
+    if not ring.visible or ring.scale <= 0:
+        return None
+    return ring.percent, ring.scale
+
+
+def compact(providers, vertical, mode="colorkey", ring=None):
     size = compact_size(len(providers), vertical)
     image, draw = _canvas(size, mode)
-    step = 48 * SS
     for index, provider in enumerate(providers):
-        offset = (index - (len(providers) - 1) / 2) * step
-        cx = size[0] * SS / 2 + (0 if vertical else offset)
-        cy = size[1] * SS / 2 + (offset if vertical else 0)
-        _ring(draw, cx, cy, provider.percent, level_color(provider.key, provider.percent),
-              MUTED if provider.loading else TEXT)
+        state = _ring_state(provider, ring)
+        if state is None:
+            continue
+        percent, scale = state
+        cx, cy = (v * SS for v in ring_center(index, len(providers), vertical))
+        _ring(draw, cx, cy, percent, level_color(provider.key, percent),
+              MUTED if provider.loading else TEXT, scale=scale)
     return _finish(image, size)
 
 
@@ -258,7 +284,7 @@ def expanded(providers, mode="colorkey"):
     return _finish(image, size)
 
 
-def content(providers, vertical=False, expanded_view=False, light=False):
+def content(providers, vertical=False, expanded_view=False, light=False, ring=None):
     """Draw only the widget content on transparency for composition over a glass surface."""
     size = expanded_size(providers) if expanded_view else compact_size(len(providers), vertical)
     image = Image.new("RGBA", (size[0] * SS, size[1] * SS), (0, 0, 0, 0))
@@ -269,14 +295,15 @@ def content(providers, vertical=False, expanded_view=False, light=False):
                 track=GLASS_TRACK_ON_LIGHT if light else GLASS_TRACK,
                 accent=GLASS_ACCENT_ON_LIGHT if light else COLORS)
     else:
-        step = 48 * SS
         for index, provider in enumerate(providers):
-            offset = (index - (len(providers) - 1) / 2) * step
-            cx = size[0] * SS / 2 + (0 if vertical else offset)
-            cy = size[1] * SS / 2 + (offset if vertical else 0)
-            _ring(draw, cx, cy, provider.percent, level_color(provider.key, provider.percent),
+            state = _ring_state(provider, ring)
+            if state is None:
+                continue
+            percent, scale = state
+            cx, cy = (v * SS for v in ring_center(index, len(providers), vertical))
+            _ring(draw, cx, cy, percent, level_color(provider.key, percent),
                   GLASS_MUTED if provider.loading else accent[provider.key], shadow=not light,
-                  track=GLASS_TRACK_ON_LIGHT if light else GLASS_TRACK)
+                  track=GLASS_TRACK_ON_LIGHT if light else GLASS_TRACK, scale=scale)
     return _finish(image, size)
 
 
