@@ -28,3 +28,21 @@ def monitor_info(monitor):
     if not monitor or not user32.GetMonitorInfoW(ctypes.c_void_p(monitor), ctypes.byref(info)):
         return None
     return info
+
+
+SPI_GETCLIENTAREAANIMATION = 0x1042
+
+
+def system_animations_enabled():
+    """False when the user turned off Windows animation effects (Accessibility settings)."""
+    try:
+        user32 = ctypes.windll.user32
+        user32.SystemParametersInfoW.restype = ctypes.wintypes.BOOL
+        user32.SystemParametersInfoW.argtypes = [ctypes.wintypes.UINT, ctypes.wintypes.UINT,
+                                                 ctypes.c_void_p, ctypes.wintypes.UINT]
+        enabled = ctypes.wintypes.BOOL(True)
+        if user32.SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, ctypes.byref(enabled), 0):
+            return bool(enabled.value)
+    except (AttributeError, OSError, ctypes.ArgumentError):
+        pass
+    return True

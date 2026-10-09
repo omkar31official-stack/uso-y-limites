@@ -7,13 +7,14 @@ import math
 import os
 from pathlib import Path
 import queue
+import random
 import threading
 import time
 import tkinter as tk
 
 from PIL import Image, ImageTk
 
-from . import capture, render
+from . import capture, effects, render
 try:
     from . import glass
 except ImportError:  # numpy missing: the widget still works, without the glass look.
@@ -27,7 +28,7 @@ from .models import UsageError
 from .notify import send_notification
 from .schedule import ClaudeSchedule
 from .resets import detect as detect_resets, window_for
-from .win32types import monitor_info
+from .win32types import monitor_info, system_animations_enabled
 from .storage import (DATA_DIR, load_settings, save_settings, load_snapshot, save_snapshot,
                      load_alerts, save_alerts)
 
@@ -121,7 +122,8 @@ class App:
     def __init__(self, root, data_dir=DATA_DIR, network=True, providers=None, idle_getter=idle_seconds,
                  notifier=send_notification, fullscreen_getter=foreground_is_fullscreen,
                  layered_factory=LayeredWindow, capture_fn=capture.capture_screen,
-                 capture_exclusion_fn=capture.set_capture_exclusion, reset_player=None):
+                 capture_exclusion_fn=capture.set_capture_exclusion, reset_player=None,
+                 system_animations=system_animations_enabled):
         self.root = root
         self.data_dir = Path(data_dir)
         self.network = network
@@ -184,7 +186,9 @@ class App:
         self.motion_content = None
         self.alerts_enabled = self.settings.get("alerts", True)
         self.animations_enabled = self.settings.get("animations", True)
-        self.reset_player = reset_player
+        self.reset_player = reset_player or self.play_reset
+        self.system_animations = system_animations
+        self.effect_restore = None
         self.pending_resets = []
         self.celebrated_resets = set()
         self.provider_override = providers is not None
@@ -227,6 +231,12 @@ class App:
         self.menu.add_separator()
         self.alerts_var = tk.BooleanVar(value=self.alerts_enabled)
         self.menu.add_checkbutton(label="Avisos", variable=self.alerts_var, command=self.toggle_alerts)
+        self.menu.add_separator()
+        self.animations_var = tk.BooleanVar(value=self.animations_enabled)
+        self.menu.add_checkbutton(label="Animaciones", variable=self.animations_var,
+                                  command=self.toggle_animations)
+        self.try_menu = tk.Menu(self.menu, tearoff=0, postcommand=self._fill_try_menu)
+        self.menu.add_cascade(label="Probar animaciones", menu=self.try_menu)
         self.menu.add_separator()
         self.glass_var = tk.BooleanVar(value=self.glass_preference)
         self.menu.add_checkbutton(label="Cristal", variable=self.glass_var, command=self.toggle_glass)
@@ -883,6 +893,9 @@ class App:
 
     def on_press(self, event):
         self.stop_animation()
+        if self.effect_restore is not None:
+            # Grabbing during a celebration cuts it: back to the widget's own rectangle first.
+            self._end_effect()
         x, y = self.rect[:2]
         self.drag = {"dx": event.x_root - x, "dy": event.y_root - y, "start": (event.x_root, event.y_root),
                      "attached": True, "pull": 0, "moved": False}
@@ -1207,6 +1220,107 @@ class App:
         self.dock["along"] = self.corner_lock(
             self.dock["side"], self.dock["along"], self.compact_size(), self.area())
         self.place()
+
+    def toggle_animations(self):
+        enabled = bool(self.animations_var.get())
+        previous = self.animations_enabled
+        self.settings["animations"] = enabled
+        try:
+            save_settings(self.settings, self.data_dir)
+        except UsageError:
+            self.settings["animations"] = previous
+            self.animations_var.set(previous)
+            return
+        self.set_animations_enabled(enabled)
+
+    def _fill_try_menu(self):
+        self.try_menu.delete(0, "end")
+        for key in self.providers:
+            self.try_menu.add_command(label=f"Reinicio de {render.NAMES[key]}",
+                                      command=lambda provider=key: self.try_effect(provider, "session"))
+        if self.providers:
+            self.try_menu.add_command(label="Reinicio semanal",
+                                      command=lambda: self.try_effect(self.providers[0], "weekly"))
+
+    def try_effect(self, provider, reset_type):
+        """Show a celebration on demand; the ring ends on its real value, data unchanged."""
+        if provider not in self.providers or self.drag:
+            return
+        self.stop_animation()
+        if self.effect_restore is not None:
+            self._end_effect()
+        if self.open:
+            self.open = False
+            self.place()
+        percent = self._session_percent(self.snapshots[provider])
+        self._play_effect(provider, reset_type, percent, percent)
+
+    @staticmethod
+    def _session_percent(snapshot):
+        window = window_for(snapshot, "session")
+        return None if window is None else window.used_percent
+
+    def play_reset(self, provider, reset_type, previous, current):
+        self._play_effect(provider, reset_type, self._session_percent(previous),
+                          self._session_percent(current))
+
+    def _play_effect(self, provider, reset_type, previous_percent, percent):
+        """Celebrate on one ring: the widget stays still on a padded stage, only the ring moves."""
+        if (provider not in self.providers or self.render_mode != "layered" or not self.layered
+                or self.open or not self.system_animations()):
+            self.redraw()
+            return
+        kind = "confetti" if reset_type == "weekly" else "popcorn"
+        effect = effects.create(kind, provider, percent, random.Random(), previous=previous_percent)
+        x, y, w, h = self.rect
+        margin = self.px(110 if kind == "confetti" else 60)
+        left, top, right, bottom = self.area()
+        # The stage may not leave the monitor's work area; particles there are simply clipped.
+        stage_x, stage_y = max(left, x - margin), max(top, y - margin)
+        stage_w = min(right, x + w + margin) - stage_x
+        stage_h = min(bottom, y + h + margin) - stage_y
+        stage = (stage_x, stage_y, stage_w, stage_h)
+        offset = (x - stage_x, y - stage_y)
+        side = vertical(self.dock["side"])
+        index = self.providers.index(provider)
+        cx, cy = render.ring_center(index, len(self.providers), side)
+        origin = (offset[0] + cx * self.scale, offset[1] + cy * self.scale)
+        providers = self.view()
+        surface, light = None, False
+        if self.glass_active and self.glass_background is not None:
+            try:
+                self._compose_glass(Image.new("RGBA", (w, h), (0, 0, 0, 0)))
+                surface = self.glass_surface
+                light = self._glass_light(self.glass_background, self._glass_tint())
+            except Exception:
+                surface = None
+        self.effect_restore = ((x, y, w, h), self.glass_background, self.glass_signature,
+                               self.glass_surface, self.glass_surface_key)
+
+        def frame(t):
+            ring, particles = effects.frame(effect, t * effect.duration)
+            if surface is not None:
+                widget = surface.copy()
+                widget.alpha_composite(render.content(providers, side, False, light, ring))
+            else:
+                widget = render.compact(providers, side, "layered", ring)
+            picture = Image.new("RGBA", (stage_w, stage_h), (0, 0, 0, 0))
+            picture.alpha_composite(widget, offset)
+            picture.alpha_composite(effects.draw_particles(particles, (stage_w, stage_h), origin, self.scale))
+            return (*stage, picture)
+
+        self.animate(frame, effect.duration, self._end_effect)
+
+    def _end_effect(self):
+        restore, self.effect_restore = self.effect_restore, None
+        if restore is None:
+            return
+        rect, background, signature, surface, key = restore
+        self.set_rect(*rect, image=self.image)
+        # The widget never moved: the glass captured before the effect is still valid.
+        self.glass_background, self.glass_signature = background, signature
+        self.glass_surface, self.glass_surface_key = surface, key
+        self.redraw()
 
     def toggle_alerts(self):
         enabled = self.alerts_var.get()

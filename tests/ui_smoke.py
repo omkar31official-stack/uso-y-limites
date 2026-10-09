@@ -304,6 +304,7 @@ class UiSmokeTests(unittest.TestCase):
             current = self.reset_snapshot(1200, session_used=0, session_reset=8600)
             save_snapshot("claude", previous, directory)
             root, app = self.make_app(folder, ["claude"])
+            app.reset_player = None  # Only the queue is under test here, not the celebration.
             try:
                 self.assertEqual(app.snapshots["claude"], previous)
                 app.events.put(("claude", current, "", "probe", app.generations["claude"]))
@@ -659,6 +660,106 @@ class UiSmokeTests(unittest.TestCase):
             finally:
                 app.later = original_later
                 app.close()
+
+
+    def effect_app(self, folder):
+        root, app, layered = self.make_glass_app(
+            folder, lambda rect: Image.new("RGB", rect[2:], (90, 110, 140)))
+        app.system_animations = lambda: True
+        now = time.time()
+        for key in ("claude", "codex"):
+            app.snapshots[key] = UsageSnapshot((WindowUsage("5 horas", 40, now + 3600),
+                                                WindowUsage("7 días", 20, now + 86400)), now, "test")
+        self.finish_glass_capture(app)
+        return root, app, layered
+
+    def test_reset_celebration_plays_on_a_stage_and_restores_the_widget(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, app, layered = self.effect_app(folder)
+            try:
+                before = app.rect
+                previous = self.reset_snapshot(1000, session_used=80, session_reset=5000)
+                current = self.reset_snapshot(1200, session_used=0, session_reset=8600)
+                app.play_reset("claude", "weekly", previous, current)
+                self.assertIsNotNone(app.animation)
+                root.update()
+                # The stage is larger than the widget so the confetti can fly around it.
+                self.assertGreater(app.rect[2], before[2])
+                self.run_animation(root, app, seconds=4)
+                self.assertIsNone(app.animation)
+                self.assertEqual(app.rect, before)
+                self.assertIsNone(app.effect_restore)
+                self.assertIsNotNone(app.glass_background)
+            finally:
+                app.close()
+
+    def test_no_celebration_when_disabled_by_preference_or_by_windows(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, app, _layered = self.effect_app(folder)
+            try:
+                app.system_animations = lambda: False
+                app.try_effect("claude", "session")
+                self.assertIsNone(app.animation)
+                app.system_animations = lambda: True
+                app.animations_var.set(False)
+                app.toggle_animations()
+                self.assertFalse(app.animations_enabled)
+                previous = self.reset_snapshot(1000, session_used=80, session_reset=5000)
+                current = self.reset_snapshot(1200, session_used=0, session_reset=8600)
+                app._queue_snapshot_resets("claude", previous, current)
+                self.assertEqual(app.pending_resets, [])
+            finally:
+                app.close()
+
+    def test_trying_an_effect_keeps_the_data(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, app, _layered = self.effect_app(folder)
+            try:
+                snapshots = dict(app.snapshots)
+                app.open = True
+                app.try_effect("codex", "session")
+                self.assertFalse(app.open)
+                self.run_animation(root, app, seconds=3)
+                self.assertEqual(app.snapshots, snapshots)
+                app._fill_try_menu()
+                labels = [app.try_menu.entrycget(i, "label") for i in range(app.try_menu.index("end") + 1)]
+                self.assertEqual(labels, ["Reinicio de Claude", "Reinicio de Codex", "Reinicio semanal"])
+            finally:
+                app.close()
+
+    def test_grabbing_during_a_celebration_cuts_it_cleanly(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, app, _layered = self.effect_app(folder)
+            try:
+                before = app.rect
+                app.try_effect("claude", "session")
+                for _ in range(5):
+                    root.update()
+                    time.sleep(0.02)
+                x, y = before[:2]
+                app.on_press(Event(x + 5, y + 5))
+                self.assertIsNone(app.animation)
+                self.assertIsNone(app.effect_restore)
+                self.assertEqual(app.rect, before)
+                app.on_release(Event(x + 5, y + 5))
+            finally:
+                app.close()
+
+    def test_animation_preference_is_saved_and_restored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, app, _layered = self.effect_app(folder)
+            try:
+                app.animations_var.set(False)
+                app.toggle_animations()
+            finally:
+                app.close()
+            root = tk.Tk()
+            reopened = App(root, data_dir=Path(folder), network=False)
+            try:
+                self.assertFalse(reopened.animations_enabled)
+                self.assertFalse(reopened.animations_var.get())
+            finally:
+                reopened.close()
 
     def test_glass_toggle_persists_and_updates_capture_exclusion(self):
         class FakeLayeredWindow:
