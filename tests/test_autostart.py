@@ -1,3 +1,4 @@
+from pathlib import Path
 import sys
 import unittest
 from unittest import mock
@@ -25,7 +26,7 @@ class AutostartTests(unittest.TestCase):
 class DataDirTests(unittest.TestCase):
     def test_override(self):
         with mock.patch.dict("os.environ", {"USO_LIMITES_DATA": "/tmp/uso"}):
-            self.assertEqual(str(default_data_dir()), "/tmp/uso")
+            self.assertEqual(default_data_dir(), Path("/tmp/uso"))
 
     def test_source_checkout_keeps_runtime_folder(self):
         with mock.patch.dict("os.environ", {"USO_LIMITES_DATA": ""}):
@@ -34,7 +35,7 @@ class DataDirTests(unittest.TestCase):
     def test_frozen_uses_local_app_data(self):
         with mock.patch.dict("os.environ", {"USO_LIMITES_DATA": "", "LOCALAPPDATA": "/tmp/local"}), \
                 mock.patch.object(sys, "frozen", True, create=True):
-            self.assertEqual(str(default_data_dir()), "/tmp/local/uso-y-limites")
+            self.assertEqual(default_data_dir(), Path("/tmp/local") / "uso-y-limites")
 
 
 if __name__ == "__main__":
