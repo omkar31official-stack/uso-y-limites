@@ -1,9 +1,15 @@
 name: Release
 
-# Push a tag such as v0.2.0 to build the portable .exe and attach it to a GitHub release.
+# Push a tag such as v0.2.0, or run it by hand from the Actions tab with a version, to build
+# the portable .exe and attach it to a GitHub release.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version tag to create, for example v0.2.0"
+        required: true
 
 permissions:
   contents: write
@@ -11,7 +17,13 @@ permissions:
 jobs:
   exe:
     runs-on: windows-latest
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
     steps:
+      - name: Check version
+        shell: pwsh
+        run: |
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw "The version must look like v0.2.0, got '$env:TAG'." }
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -33,4 +45,5 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" dist/UsoYLimites.exe dist/UsoYLimites.exe.sha256 --generate-notes
+        # When run by hand, this also creates the tag on the commit that was built.
+        run: gh release create "$env:TAG" dist/UsoYLimites.exe dist/UsoYLimites.exe.sha256 --target "${{ github.sha }}" --generate-notes
