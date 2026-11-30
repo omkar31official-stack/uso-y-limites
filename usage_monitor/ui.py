@@ -1455,7 +1455,21 @@ class App:
         for worker in (self.glass_worker, self.glass_wide_worker):
             if worker:
                 worker.join(timeout=3)
+        self._release_tk_objects()
         self.root.destroy()
+
+    def _release_tk_objects(self):
+        """Free Tk variables and images now, on the Tk thread.
+
+        App sits in reference cycles (Tk callbacks hold it), so Python's cycle collector frees
+        it later, from whichever thread happens to trigger a collection. If that is a worker
+        thread, the __del__ of a Tk variable or image calls into Tcl from the wrong thread and
+        Tcl aborts the process ("Tcl_AsyncDelete: async handler deleted by the wrong thread").
+        """
+        self.provider_vars.clear()
+        for name, value in list(vars(self).items()):
+            if isinstance(value, (tk.Variable, ImageTk.PhotoImage)):
+                setattr(self, name, None)
 
 
 def run(providers=None):
