@@ -1,0 +1,32 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you got instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Release or commit, and how you installed it (.exe, pipx, source).
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+  - type: dropdown
+    id: service
+    attributes:
+      label: Service
+      options: [Claude, Codex, Both, Not related]
+  - type: textarea
+    id: details
+    attributes:
+      label: Extra details
+      description: >
+        Error text shown in the widget, screenshots, etc. Please do not paste tokens,
+        account emails or the content of your credential files.

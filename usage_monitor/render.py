@@ -8,6 +8,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from .i18n import _, weekday
+
 
 SS = 3
 KEY = "#0b0b0c"  # Window transparency key; never used inside the widget.
@@ -31,7 +33,6 @@ COMPACT = (124, 56)
 SINGLE_COMPACT = 56
 EXPANDED_WIDTH = 236
 PAD = 14
-DAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 
 FONT_DIR = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
 _fonts = {}
@@ -78,35 +79,39 @@ class Provider:
 def countdown(resets_at, now):
     remaining = resets_at - now
     if remaining <= 0:
-        return "pendiente"
+        return _("pendiente")
     minutes = max(1, math.ceil(remaining / 60))
     days, rest = divmod(minutes, 1440)
     hours, minutes = divmod(rest, 60)
-    return f"en {days} d {hours} h" if days else f"en {hours} h {minutes} min" if hours else f"en {minutes} min"
+    if days:
+        return _("en {days} d {hours} h", days=days, hours=hours)
+    if hours:
+        return _("en {hours} h {minutes} min", hours=hours, minutes=minutes)
+    return _("en {minutes} min", minutes=minutes)
 
 
 def reset_label(resets_at, now):
     if resets_at is None:
-        return "Reinicio no informado"
+        return _("Reinicio no informado")
     try:
         when, today = datetime.fromtimestamp(resets_at), datetime.fromtimestamp(now)
     except (ValueError, OSError, OverflowError):
-        return "Reinicio no informado"
+        return _("Reinicio no informado")
     days = (when.date() - today.date()).days
     if days == 0:
-        return f"Reinicia {when:%H:%M}"
+        return _("Reinicia {time}", time=f"{when:%H:%M}")
     if 0 < days < 7:
-        return f"Reinicia {DAYS[when.weekday()]} {when:%H:%M}"
-    return f"Reinicia {when:%d/%m %H:%M}"
+        return _("Reinicia {time}", time=f"{weekday(when.weekday())} {when:%H:%M}")
+    return _("Reinicia {time}", time=f"{when:%d/%m %H:%M}")
 
 
 def age_label(observed_at, now):
     seconds = max(0, int(now - observed_at))
     if seconds < 60:
-        return f"hace {seconds} s"
+        return _("hace {n} s", n=seconds)
     if seconds < 3600:
-        return f"hace {seconds // 60} min"
-    return f"hace {seconds // 3600} h"
+        return _("hace {n} min", n=seconds // 60)
+    return _("hace {n} h", n=seconds // 3600)
 
 
 def level_color(provider_key, percent):
@@ -245,7 +250,7 @@ def _layout(providers, draw=None, shadow=False, muted=MUTED, track=TRACK, accent
         # On glass, white text vanishes over light backgrounds: use each service's colour.
         highlight = accent[provider.key] if accent else TEXT
         text(PAD, y, NAMES[provider.key], 13, highlight, "medium")
-        text(EXPANDED_WIDTH - PAD, y + 2, "Actualizando…" if provider.loading else provider.age, 11, muted, anchor="ra")
+        text(EXPANDED_WIDTH - PAD, y + 2, _("Actualizando…") if provider.loading else provider.age, 11, muted, anchor="ra")
         y += 20
         if provider.message:
             for line in _wrap(provider.message, font(11), inner):

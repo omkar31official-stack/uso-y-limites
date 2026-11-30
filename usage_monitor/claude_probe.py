@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import threading
 
+from .i18n import _
 from .models import UsageError, parse_claude
 
 
@@ -15,7 +16,7 @@ TIMEOUT = 90
 MAX_LINE = 1024 * 1024
 # Smallest useful request: Haiku, no tools, no MCP, no settings, a one-word system prompt.
 ARGS = ["-p", "ok", "--model", "haiku", "--output-format", "stream-json", "--verbose",
-        "--max-turns", "1", "--tools", "", "--system-prompt", "Responde solo: ok",
+        "--max-turns", "1", "--tools", "", "--system-prompt", "Reply only: ok",
         "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
         "--setting-sources", ""]
 
@@ -27,13 +28,13 @@ def find_claude():
     local = Path.home() / ".local" / "bin" / ("claude.exe" if os.name == "nt" else "claude")
     if local.exists():
         return str(local)
-    raise UsageError("No se encuentra Claude Code. Instálalo e inicia sesión con tu cuenta.")
+    raise UsageError(_("No se encuentra Claude Code. Instálalo e inicia sesión con tu cuenta."))
 
 
 def limits_from_event(info):
     windows = info.get("unifiedWindows") if isinstance(info, dict) else None
     if not isinstance(windows, dict):
-        raise UsageError("Claude Code no ha entregado límites del plan.")
+        raise UsageError(_("Claude Code no ha entregado límites del plan."))
     limits = {}
     for key in ("five_hour", "seven_day"):
         raw = windows.get(key)
@@ -60,7 +61,7 @@ class ClaudeProbe:
 
     def fetch(self):
         if self.closed.is_set():
-            raise UsageError("La consulta se ha cancelado.")
+            raise UsageError(_("La consulta se ha cancelado."))
         command = self.command or [find_claude(), *ARGS]
         # A neutral folder keeps project CLAUDE.md files and hooks out of the request.
         with tempfile.TemporaryDirectory(prefix="uso-limites-") as folder:
@@ -71,7 +72,7 @@ class ClaudeProbe:
                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                     self.process = process
             except OSError:
-                raise UsageError("No se ha podido iniciar Claude Code.") from None
+                raise UsageError(_("No se ha podido iniciar Claude Code.")) from None
             timer = threading.Timer(self.timeout, process.kill)
             timer.start()
             payload = None
@@ -98,10 +99,10 @@ class ClaudeProbe:
                     if self.process is process:
                         self.process = None
         if self.closed.is_set():
-            raise UsageError("La consulta se ha cancelado.")
+            raise UsageError(_("La consulta se ha cancelado."))
         if payload is None:
             if failed_auth:
-                raise UsageError("Claude Code necesita una sesión válida. Ejecuta claude e inicia sesión.")
-            raise UsageError("Claude Code no ha devuelto límites. Se reintentará más tarde.")
+                raise UsageError(_("Claude Code necesita una sesión válida. Ejecuta claude e inicia sesión."))
+            raise UsageError(_("Claude Code no ha devuelto límites. Se reintentará más tarde."))
         snapshot = parse_claude(payload)
         return snapshot.__class__(snapshot.windows, snapshot.observed_at, "Claude Code · consulta automática")

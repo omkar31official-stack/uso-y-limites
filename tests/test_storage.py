@@ -88,6 +88,17 @@ class StorageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, self.assertRaises(UsageError):
             save_settings({"providers": ["codex"], "dock": None, "animations": 1}, Path(folder))
 
+    def test_language_preference(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            self.assertEqual(load_settings(directory)["language"], "auto")
+            write_json(directory / "settings.json", {"language": "fr"})
+            self.assertEqual(load_settings(directory)["language"], "auto")
+            save_settings({"providers": ["claude"], "dock": None, "language": "en"}, directory)
+            self.assertEqual(load_settings(directory)["language"], "en")
+            with self.assertRaises(UsageError):
+                save_settings({"providers": ["claude"], "dock": None, "language": "fr"}, directory)
+
     def test_alert_history_roundtrip_and_seven_day_retention(self):
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)

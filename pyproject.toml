@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "uso-y-limites"
+dynamic = ["version"]
+description = "Floating Windows widget that shows how much of your Claude Code and Codex quota is left."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["pillow>=10", "numpy>=1.26"]
+keywords = ["claude", "claude-code", "codex", "usage", "rate-limit", "widget", "windows"]
+classifiers = [
+    "Environment :: Win32 (MS Windows)",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Topic :: Utilities",
+    "Natural Language :: English",
+    "Natural Language :: Spanish",
+]
+
+[project.urls]
+Homepage = "https://github.com/squirama/uso-y-limites"
+Issues = "https://github.com/squirama/uso-y-limites/issues"
+
+[project.gui-scripts]
+uso-y-limites = "usage_monitor.gui:main"
+
+[project.scripts]
+uso-y-limites-cli = "usage_monitor.__main__:main"
+uso-y-limites-statusline = "usage_monitor.statusline:main"
+
+[tool.setuptools]
+packages = ["usage_monitor"]
+
+[tool.setuptools.dynamic]
+version = { attr = "usage_monitor.__version__" }

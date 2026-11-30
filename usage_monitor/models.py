@@ -5,6 +5,8 @@ from datetime import datetime
 import math
 import time
 
+from .i18n import _
+
 
 STALE_AFTER_SECONDS = 1860  # Claude may settle to one query every 30 minutes.
 MAX_WINDOWS = 24
@@ -16,11 +18,11 @@ class UsageError(Exception):
 
 def number(value, name, minimum=0, maximum=None):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise UsageError(f"Dato no válido: {name}.")
+        raise UsageError(_("Dato no válido: {name}.", name=name))
     if not math.isfinite(value) or value < minimum:
-        raise UsageError(f"Dato fuera de rango: {name}.")
+        raise UsageError(_("Dato fuera de rango: {name}.", name=name))
     if maximum is not None and value > maximum:
-        raise UsageError(f"Dato fuera de rango: {name}.")
+        raise UsageError(_("Dato fuera de rango: {name}.", name=name))
     return float(value)
 
 
@@ -65,32 +67,32 @@ def window_label(minutes, fallback):
 
 def parse_codex(result, now=None):
     if not isinstance(result, dict):
-        raise UsageError("Codex ha devuelto una respuesta no válida.")
+        raise UsageError(_("Codex ha devuelto una respuesta no válida."))
     multi = result.get("rateLimitsByLimitId")
     if isinstance(multi, dict) and multi:
         buckets = list(multi.items())
     elif isinstance(result.get("rateLimits"), dict):
         buckets = [("codex", result["rateLimits"])]
     else:
-        raise UsageError("Esta cuenta no ha entregado métricas de límites.")
+        raise UsageError(_("Esta cuenta no ha entregado métricas de límites."))
     windows = []
     details = []
     for bucket_id, bucket in buckets:
         if not isinstance(bucket, dict):
-            raise UsageError("Codex ha devuelto un grupo de límites no válido.")
+            raise UsageError(_("Codex ha devuelto un grupo de límites no válido."))
         plan = bucket.get("planType")
         if plan in {"enterprise", "business", "team", "pro", "plus", "free", "edu"}:
             details.append(f"Plan informado: {plan.capitalize()}")
         bucket_name = bucket.get("limitName") or bucket_id
         if not isinstance(bucket_name, str):
-            raise UsageError("Codex ha devuelto un nombre de límite no válido.")
+            raise UsageError(_("Codex ha devuelto un nombre de límite no válido."))
         bucket_name = " ".join(bucket_name.split())[:64]
         for key, default in (("primary", "Ventana principal"), ("secondary", "Ventana secundaria")):
             raw = bucket.get(key)
             if raw is None:
                 continue
             if not isinstance(raw, dict):
-                raise UsageError("Codex ha devuelto una ventana no válida.")
+                raise UsageError(_("Codex ha devuelto una ventana no válida."))
             # A missing percentage is unavailable, never zero or unlimited.
             if raw.get("usedPercent") is None:
                 continue
@@ -110,13 +112,13 @@ def parse_codex(result, now=None):
                 try:
                     balance = float(credits["balance"])
                 except (ValueError, TypeError, OverflowError):
-                    raise UsageError("Saldo de créditos no válido.") from None
+                    raise UsageError(_("Saldo de créditos no válido.")) from None
                 balance = number(balance, "créditos")
                 details.append(f"Saldo informado: {balance:g} créditos")
     if len(windows) > MAX_WINDOWS:
-        raise UsageError("Codex ha entregado más ventanas de las admitidas.")
+        raise UsageError(_("Codex ha entregado más ventanas de las admitidas."))
     if not windows and not details:
-        raise UsageError("Esta cuenta no ha entregado porcentajes ni saldo de créditos.")
+        raise UsageError(_("Esta cuenta no ha entregado porcentajes ni saldo de créditos."))
     if not windows:
         details.append("Sin porcentajes disponibles para esta cuenta")
     return UsageSnapshot(tuple(windows), time.time() if now is None else now,
@@ -125,26 +127,26 @@ def parse_codex(result, now=None):
 
 def parse_claude(payload, observed_at=None):
     if not isinstance(payload, dict):
-        raise UsageError("Claude ha entregado un formato no válido.")
+        raise UsageError(_("Claude ha entregado un formato no válido."))
     limits = payload.get("rate_limits")
     if limits is None:
-        raise UsageError("Claude todavía no ha entregado límites; completa una respuesta en la sesión conectada.")
+        raise UsageError(_("Claude todavía no ha entregado límites; completa una respuesta en la sesión conectada."))
     if not isinstance(limits, dict):
-        raise UsageError("Claude ha entregado límites no válidos.")
+        raise UsageError(_("Claude ha entregado límites no válidos."))
     windows = []
     for key, label in (("five_hour", "5 horas"), ("seven_day", "7 días")):
         raw = limits.get(key)
         if raw is None:
             continue
         if not isinstance(raw, dict):
-            raise UsageError("Claude ha entregado una ventana no válida.")
+            raise UsageError(_("Claude ha entregado una ventana no válida."))
         if raw.get("used_percentage") is None:
             continue
         windows.append(WindowUsage(label,
             number(raw["used_percentage"], "porcentaje", maximum=100),
             timestamp(raw.get("resets_at"))))
     if not windows:
-        raise UsageError("Claude todavía no ha entregado porcentajes de suscripción.")
+        raise UsageError(_("Claude todavía no ha entregado porcentajes de suscripción."))
     return UsageSnapshot(tuple(windows), time.time() if observed_at is None else observed_at,
                          "Claude Code · barra de estado")
 

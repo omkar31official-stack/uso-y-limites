@@ -15,6 +15,8 @@ import tkinter as tk
 from PIL import Image, ImageTk
 
 from . import capture, effects, render
+from . import autostart, i18n
+from .i18n import _, display_label
 try:
     from . import glass
 except ImportError:  # numpy missing: the widget still works, without the glass look.
@@ -157,7 +159,8 @@ class App:
         except UsageError:
             self.settings = {"providers": ["claude", "codex"], "dock": None,
                              "alerts": True, "glass": True, "animations": True,
-                             "render_mode": "auto"}
+                             "render_mode": "auto", "language": "auto"}
+        i18n.set_language(i18n.detect(self.settings.get("language")))
         self.render_mode_preference = self.settings.get("render_mode", "auto")
         self.render_mode = "colorkey"
         self.layered = None
@@ -213,7 +216,7 @@ class App:
         self.rect = (0, 0, 1, 1)
         self.image = None
 
-        root.title("Uso y límites")
+        root.title(_("Uso y límites"))
         root.overrideredirect(True)
         root.attributes("-topmost", True)
         root.configure(background=render.KEY)
@@ -222,28 +225,7 @@ class App:
         self.picture = self.canvas.create_image(0, 0, anchor="nw")
         self.input_widget = None
         self._bind_pointer(self.canvas)
-        self.menu = tk.Menu(root, tearoff=0)
-        for key, label in (("claude", "Claude"), ("codex", "Codex")):
-            variable = tk.BooleanVar(value=key in self.providers)
-            self.provider_vars[key] = variable
-            self.menu.add_checkbutton(label=label, variable=variable,
-                                      command=lambda provider=key: self.toggle_provider(provider))
-        self.menu.add_separator()
-        self.alerts_var = tk.BooleanVar(value=self.alerts_enabled)
-        self.menu.add_checkbutton(label="Avisos", variable=self.alerts_var, command=self.toggle_alerts)
-        self.menu.add_separator()
-        self.animations_var = tk.BooleanVar(value=self.animations_enabled)
-        self.menu.add_checkbutton(label="Animaciones", variable=self.animations_var,
-                                  command=self.toggle_animations)
-        self.try_menu = tk.Menu(self.menu, tearoff=0, postcommand=self._fill_try_menu)
-        self.menu.add_cascade(label="Probar animaciones", menu=self.try_menu)
-        self.menu.add_separator()
-        self.glass_var = tk.BooleanVar(value=self.glass_preference)
-        self.menu.add_checkbutton(label="Cristal", variable=self.glass_var, command=self.toggle_glass)
-        self.menu.add_separator()
-        self.menu.add_command(label="Actualizar", command=self.manual_refresh)
-        self.menu.add_separator()
-        self.menu.add_command(label="Cerrar", command=self.close)
+        self.build_menu()
         self.restore_dock()
         x, y, width, height = self.rect
         root.geometry(f"{width}x{height}+{x}+{y}")
@@ -386,14 +368,15 @@ class App:
             rows, percent, age = [], None, ""
             if snapshot:
                 for window in snapshot.windows[:2]:
-                    rows.append(render.Row(LABELS[key].get(window.label, window.label), window.used_percent,
+                    rows.append(render.Row(display_label(LABELS[key].get(window.label, window.label)), window.used_percent,
                         render.reset_label(window.resets_at, now),
                         render.countdown(window.resets_at, now) if window.resets_at else ""))
                 percent = snapshot.windows[0].used_percent if snapshot.windows else None
                 age = render.age_label(snapshot.observed_at, now)
             if self.away:
-                age = f"En pausa: sin actividad · {age}" if age else "En pausa: sin actividad"
-            message = self.errors[key] or ("" if snapshot else "Sin datos todavía.")
+                paused = _("En pausa: sin actividad")
+                age = f"{paused} · {age}" if age else paused
+            message = self.errors[key] or ("" if snapshot else _("Sin datos todavía."))
             providers.append(render.Provider(key, percent, tuple(rows), age, message, self.loading[key]))
         return providers
 
@@ -1005,7 +988,7 @@ class App:
             except UsageError as exc:
                 snapshot, error = None, str(exc)
             except Exception:
-                snapshot, error = None, "Error interno. Reinicia la app."
+                snapshot, error = None, _("Error interno. Reinicia la app.")
             if not self.closed:
                 try:
                     self.events.put((provider, snapshot, error, "probe", generation), timeout=1)
@@ -1236,10 +1219,10 @@ class App:
     def _fill_try_menu(self):
         self.try_menu.delete(0, "end")
         for key in self.providers:
-            self.try_menu.add_command(label=f"Reinicio de {render.NAMES[key]}",
+            self.try_menu.add_command(label=_("Reinicio de {name}", name=render.NAMES[key]),
                                       command=lambda provider=key: self.try_effect(provider, "session"))
         if self.providers:
-            self.try_menu.add_command(label="Reinicio semanal",
+            self.try_menu.add_command(label=_("Reinicio semanal"),
                                       command=lambda: self.try_effect(self.providers[0], "weekly"))
 
     def try_effect(self, provider, reset_type):
@@ -1322,6 +1305,68 @@ class App:
         self.glass_surface, self.glass_surface_key = surface, key
         self.redraw()
 
+    def build_menu(self):
+        """Right-click menu. Rebuilt when the language changes so every label follows it."""
+        old = getattr(self, "menu", None)
+        self.menu = tk.Menu(self.root, tearoff=0)
+        for key, label in (("claude", "Claude"), ("codex", "Codex")):
+            variable = tk.BooleanVar(value=key in self.providers)
+            self.provider_vars[key] = variable
+            self.menu.add_checkbutton(label=label, variable=variable,
+                                      command=lambda provider=key: self.toggle_provider(provider))
+        self.menu.add_separator()
+        self.alerts_var = tk.BooleanVar(value=self.alerts_enabled)
+        self.menu.add_checkbutton(label=_("Avisos"), variable=self.alerts_var, command=self.toggle_alerts)
+        self.menu.add_separator()
+        self.animations_var = tk.BooleanVar(value=self.animations_enabled)
+        self.menu.add_checkbutton(label=_("Animaciones"), variable=self.animations_var,
+                                  command=self.toggle_animations)
+        self.try_menu = tk.Menu(self.menu, tearoff=0, postcommand=self._fill_try_menu)
+        self.menu.add_cascade(label=_("Probar animaciones"), menu=self.try_menu)
+        self.menu.add_separator()
+        self.glass_var = tk.BooleanVar(value=self.glass_preference)
+        self.menu.add_checkbutton(label=_("Cristal"), variable=self.glass_var, command=self.toggle_glass)
+        self.menu.add_separator()
+        self.language_var = tk.StringVar(value=self.settings.get("language", "auto"))
+        self.language_menu = tk.Menu(self.menu, tearoff=0)
+        for value, label in (("auto", "Auto"), ("en", "English"), ("es", "Español")):
+            self.language_menu.add_radiobutton(label=label, value=value, variable=self.language_var,
+                                               command=self.change_language)
+        self.menu.add_cascade(label=_("Idioma"), menu=self.language_menu)
+        if autostart.supported():
+            self.autostart_var = tk.BooleanVar(value=autostart.is_enabled())
+            self.menu.add_checkbutton(label=_("Iniciar con Windows"), variable=self.autostart_var,
+                                      command=self.toggle_autostart)
+        self.menu.add_separator()
+        self.menu.add_command(label=_("Actualizar"), command=self.manual_refresh)
+        self.menu.add_separator()
+        self.menu.add_command(label=_("Cerrar"), command=self.close)
+        if old is not None:
+            old.destroy()
+
+    def change_language(self):
+        choice = self.language_var.get()
+        previous = self.settings.get("language", "auto")
+        self.settings["language"] = choice
+        try:
+            save_settings(self.settings, self.data_dir)
+        except UsageError:
+            self.settings["language"] = previous
+            self.language_var.set(previous)
+            return
+        i18n.set_language(i18n.detect(choice))
+        self.root.title(_("Uso y límites"))
+        # The menu is still open while this runs; rebuild it once Tk has closed it.
+        self.root.after_idle(self.build_menu)
+        self.draw()
+
+    def toggle_autostart(self):
+        enabled = bool(self.autostart_var.get())
+        try:
+            autostart.set_enabled(enabled)
+        except OSError:
+            self.autostart_var.set(not enabled)
+
     def toggle_alerts(self):
         enabled = self.alerts_var.get()
         previous = self.alerts_enabled
@@ -1346,8 +1391,8 @@ class App:
             try:
                 reset_time = datetime.fromtimestamp(window.resets_at).strftime("%H:%M")
                 self.notifier(
-                    f"{provider.capitalize()} al 90 %",
-                    f"Se restablece a las {reset_time}.",
+                    _("{name} al 90 %", name=render.NAMES.get(provider, provider.capitalize())),
+                    _("Se restablece a las {time}.", time=reset_time),
                 )
             except Exception:
                 pass
