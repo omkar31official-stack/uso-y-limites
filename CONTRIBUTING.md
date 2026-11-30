@@ -50,5 +50,6 @@ Add a dictionary like `EN` in `usage_monitor/i18n.py`, add the language code to
 
 ## Releases
 
-Maintainers push a tag such as `v0.2.0`. GitHub Actions runs the tests, builds
+Maintainers push a tag such as `v0.2.0`, or run the **Release** workflow by hand from the
+Actions tab with that version. GitHub Actions runs the tests, builds
 `UsoYLimites.exe` with PyInstaller and attaches it, with its SHA-256, to the release.
