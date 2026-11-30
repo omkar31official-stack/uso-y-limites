@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -7,6 +8,9 @@ import unittest
 from unittest.mock import patch
 
 from PIL import Image
+
+# The UI tests check the Spanish labels, whatever the language of the machine running them.
+os.environ["USO_LIMITES_LANG"] = "es"
 
 from usage_monitor import glass, render
 from usage_monitor.models import UsageSnapshot, WindowUsage

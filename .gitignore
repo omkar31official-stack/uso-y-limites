@@ -10,3 +10,4 @@ build/
 project-context.json
 PLAN_CODEX.md
 output/
+*.egg-info/

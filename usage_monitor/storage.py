@@ -2,15 +2,37 @@
 
 from dataclasses import asdict
 import json
+import os
 from pathlib import Path
 import tempfile
+import sys
 import time
 
+from .i18n import _
 from .models import UsageError, UsageSnapshot, WindowUsage, number, timestamp
 
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / ".runtime"
+LANGUAGES = {"auto", "es", "en"}
+
+
+def default_data_dir():
+    """Where preferences and readings live.
+
+    A source checkout keeps them in ``.runtime/`` next to the code, as before. An installed
+    copy (pipx or the .exe) cannot write next to its code, so it uses the user's local app
+    data folder. ``USO_LIMITES_DATA`` overrides both.
+    """
+    override = os.environ.get("USO_LIMITES_DATA")
+    if override:
+        return Path(override)
+    if not getattr(sys, "frozen", False) and (ROOT / "app.pyw").exists():
+        return ROOT / ".runtime"
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
+    return Path(base) / "uso-y-limites"
+
+
+DATA_DIR = default_data_dir()
 MAX_FILE_BYTES = 32768
 ALERT_RETENTION_SECONDS = 7 * 86400
 
@@ -18,14 +40,14 @@ ALERT_RETENTION_SECONDS = 7 * 86400
 def read_json(path):
     try:
         if path.stat().st_size > MAX_FILE_BYTES:
-            raise UsageError("El archivo local supera el tamaño permitido.")
+            raise UsageError(_("El archivo local supera el tamaño permitido."))
         value = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
     except (OSError, ValueError):
-        raise UsageError("No se pudo leer el archivo de datos local.") from None
+        raise UsageError(_("No se pudo leer el archivo de datos local.")) from None
     if not isinstance(value, dict):
-        raise UsageError("El archivo local tiene un formato no válido.")
+        raise UsageError(_("El archivo local tiene un formato no válido."))
     return value
 
 
@@ -39,7 +61,7 @@ def write_json(path, payload):
             json.dump(payload, stream, ensure_ascii=False, allow_nan=False, indent=2)
         temporary.replace(path)
     except (OSError, ValueError):
-        raise UsageError("No se pudieron guardar los datos locales.") from None
+        raise UsageError(_("No se pudieron guardar los datos locales.")) from None
     finally:
         if temporary is not None and temporary.exists():
             temporary.unlink(missing_ok=True)
@@ -63,11 +85,14 @@ def load_settings(data_dir=DATA_DIR):
     render_mode = raw.get("render_mode", "auto")
     if not isinstance(render_mode, str) or render_mode not in {"auto", "colorkey"}:
         render_mode = "auto"
+    language = raw.get("language", "auto")
+    if language not in LANGUAGES:
+        language = "auto"
     return {"providers": selected, "dock": dock if valid else None,
             "alerts": alerts if isinstance(alerts, bool) else True,
             "glass": glass if isinstance(glass, bool) else True,
             "animations": animations if isinstance(animations, bool) else True,
-            "render_mode": render_mode}
+            "render_mode": render_mode, "language": language}
 
 
 def save_settings(settings, data_dir=DATA_DIR):
@@ -86,10 +111,13 @@ def save_settings(settings, data_dir=DATA_DIR):
     render_mode = settings.get("render_mode", "auto")
     if not isinstance(render_mode, str) or render_mode not in {"auto", "colorkey"}:
         raise UsageError("El modo de renderizado no es válido.")
+    language = settings.get("language", "auto")
+    if language not in LANGUAGES:
+        raise UsageError("El idioma no es válido.")
     write_json(data_dir / "settings.json", {
         "providers": providers, "dock": settings.get("dock"), "alerts": alerts, "glass": glass,
         "animations": animations,
-        "render_mode": render_mode,
+        "render_mode": render_mode, "language": language,
     })
 
 
@@ -162,4 +190,4 @@ def load_snapshot(provider, data_dir=DATA_DIR):
             raise ValueError
         return UsageSnapshot(tuple(parsed), observed, source, detail)
     except (KeyError, TypeError, ValueError):
-        raise UsageError("Los datos locales de consumo tienen un formato no válido.") from None
+        raise UsageError(_("Los datos locales de consumo tienen un formato no válido.")) from None
