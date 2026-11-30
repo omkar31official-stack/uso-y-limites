@@ -1449,8 +1449,12 @@ class App:
             self.layered.close()
         for worker in self.workers:
             worker.join(timeout=3)
-        if self.glass_worker:
-            self.glass_worker.join(timeout=3)
+        # Every worker holds a reference to this App. If one outlived the window and dropped
+        # the last reference, Tk variables would be freed from that thread, which crashes Tcl
+        # ("async handler deleted by the wrong thread").
+        for worker in (self.glass_worker, self.glass_wide_worker):
+            if worker:
+                worker.join(timeout=3)
         self.root.destroy()
 
 
