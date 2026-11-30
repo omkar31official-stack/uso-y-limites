@@ -23,7 +23,7 @@ jobs:
       - name: Check version
         shell: pwsh
         run: |
-          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw "The version must look like v0.2.0, got '$env:TAG'." }
+          if ($env:TAG -cnotmatch '^v\d+\.\d+\.\d+$') { throw "The version must look like v0.2.0, got '$env:TAG'." }
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
